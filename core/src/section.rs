@@ -55,7 +55,20 @@ impl Section {
     pub fn quote_inner(&self, scope: Scope) -> TokenStream {
         let mut token_stream = TokenStream::default();
 
-        self.to_tokens_inner(scope, &mut token_stream);
+        let mut bodies = vec![];
+        self.to_tokens_inner(scope, &mut token_stream, 0, &mut bodies);
+
+        if !bodies.is_empty() {
+            let name = self.quote_name();
+
+            // Define test bodies here so their names resolve in the caller's module.
+            token_stream.extend(quote! {
+                #[cfg(test)]
+                impl #name::__CatchrTestBodies {
+                    #(#bodies)*
+                }
+            });
+        }
 
         token_stream
     }
@@ -64,7 +77,13 @@ impl Section {
         SectionKeyword::peek(input)
     }
 
-    fn to_tokens_inner(&self, scope: Scope, tokens: &mut TokenStream) {
+    fn to_tokens_inner(
+        &self,
+        scope: Scope,
+        tokens: &mut TokenStream,
+        depth: usize,
+        bodies: &mut Vec<TokenStream>,
+    ) {
         if self.body.is_top_level() {
             let my_stmts: Vec<_> =
                 self.body.items().iter().filter_map(|i| i.stmt()).collect();
@@ -72,6 +91,24 @@ impl Section {
             let name = self.quote_name();
 
             let inner = scope.quote_with(&my_stmts);
+            let inner = if depth == 0 {
+                inner
+            } else {
+                let method = Ident::new(
+                    &format!("run_{}", bodies.len()),
+                    Span::call_site(),
+                );
+                let (async_keyword, await_suffix) = match self.test_attribute {
+                    CatchrMode::Regular => (None, None),
+                    CatchrMode::Tokio => {
+                        (Some(quote!(async)), Some(quote!(.await)))
+                    }
+                };
+                bodies.push(quote!(#async_keyword fn #method() { #inner }));
+
+                let parents = (1..depth).map(|_| quote!(super::));
+                quote!(#(#parents)* __CatchrTestBodies::#method() #await_suffix;)
+            };
 
             match self.test_attribute {
                 CatchrMode::Regular => tokens.append_all(quote! {
@@ -101,7 +138,8 @@ impl Section {
                 let mut scope = scope.clone();
                 scope.push_mut(&sb, &sa);
 
-                let inner = section.quote_inner(scope);
+                let mut inner = TokenStream::new();
+                section.to_tokens_inner(scope, &mut inner, depth + 1, bodies);
 
                 stream.push(inner);
             }
@@ -109,9 +147,18 @@ impl Section {
 
         let name = self.quote_name();
 
+        let body_type = (depth == 0).then(|| {
+            quote! {
+                #[cfg(test)]
+                pub(super) struct __CatchrTestBodies;
+            }
+        });
+
         tokens.append_all(quote! {
             mod #name {
                 use super::*;
+
+                #body_type
 
                 #(#stream)*
             }
@@ -121,9 +168,7 @@ impl Section {
 
 impl ToTokens for Section {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        let scope = Scope::empty();
-
-        self.to_tokens_inner(scope, tokens);
+        tokens.extend(self.quote_inner(Scope::empty()));
     }
 }
 
@@ -171,21 +216,31 @@ mod tests {
                 mod section_tests {
                     use super::*;
 
+                    #[cfg(test)]
+                    pub(super) struct __CatchrTestBodies;
+
                     mod when_hello {
                         use super::*;
 
                         #[test]
                         fn then_whatever() {
+                            super::__CatchrTestBodies::run_0();
+                        }
+                    }
+                }
+
+                #[cfg(test)]
+                impl section_tests::__CatchrTestBodies {
+                    fn run_0() {
+                        {
+                            let x = 1;
                             {
-                                let x = 1;
+                                assert!(true);
                                 {
                                     assert!(true);
-                                    {
-                                        assert!(true);
-                                    }
                                 }
-                                assert_eq!(x, 1);
                             }
+                            assert_eq!(x, 1);
                         }
                     }
                 }
@@ -213,8 +268,23 @@ mod tests {
                 mod section_tests {
                     use super::*;
 
+                    #[cfg(test)]
+                    pub(super) struct __CatchrTestBodies;
+
                     #[test]
                     fn case_one() {
+                        __CatchrTestBodies::run_0();
+                    }
+
+                    #[test]
+                    fn case_two() {
+                        __CatchrTestBodies::run_1();
+                    }
+                }
+
+                #[cfg(test)]
+                impl section_tests::__CatchrTestBodies {
+                    fn run_0() {
                         {
                             assert!(1 == 1);
                             {
@@ -225,8 +295,7 @@ mod tests {
                         }
                     }
 
-                    #[test]
-                    fn case_two() {
+                    fn run_1() {
                         {
                             assert!(1 == 1);
                             assert!(3 == 3);
@@ -270,21 +339,31 @@ mod tests {
                 mod section_tests {
                     use super::*;
 
+                    #[cfg(test)]
+                    pub(super) struct __CatchrTestBodies;
+
                     mod when_hello {
                         use super::*;
 
                         #[tokio::test]
                         async fn then_whatever() {
+                            super::__CatchrTestBodies::run_0().await;
+                        }
+                    }
+                }
+
+                #[cfg(test)]
+                impl section_tests::__CatchrTestBodies {
+                    async fn run_0() {
+                        {
+                            let x = 1;
                             {
-                                let x = 1;
+                                assert!(true);
                                 {
                                     assert!(true);
-                                    {
-                                        assert!(true);
-                                    }
                                 }
-                                assert_eq!(x, 1);
                             }
+                            assert_eq!(x, 1);
                         }
                     }
                 }
@@ -312,8 +391,23 @@ mod tests {
                 mod section_tests {
                     use super::*;
 
+                    #[cfg(test)]
+                    pub(super) struct __CatchrTestBodies;
+
                     #[tokio::test]
                     async fn case_one() {
+                        __CatchrTestBodies::run_0().await;
+                    }
+
+                    #[tokio::test]
+                    async fn case_two() {
+                        __CatchrTestBodies::run_1().await;
+                    }
+                }
+
+                #[cfg(test)]
+                impl section_tests::__CatchrTestBodies {
+                    async fn run_0() {
                         {
                             assert!(1 == 1);
                             {
@@ -324,8 +418,7 @@ mod tests {
                         }
                     }
 
-                    #[tokio::test]
-                    async fn case_two() {
+                    async fn run_1() {
                         {
                             assert!(1 == 1);
                             assert!(3 == 3);

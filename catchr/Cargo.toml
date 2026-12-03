@@ -17,4 +17,4 @@ syn = { version = "1.0", features = ["full", "extra-traits"] }
 quote = "1.0"
 proc-macro2 = { version = "1.0", features = [] }
 itertools = "0.8.2"
-catchr-core = "0.2.0"
+catchr-core = { version = "0.2.0", path = "../core" }

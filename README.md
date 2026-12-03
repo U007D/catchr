@@ -158,7 +158,9 @@ catchr::describe_tokio! {
 
 ## How does it work?
 
-The code from the [**Quickstart**](##Quickstart) section will expand into something like this:
+Test bodies resolve names in the module that calls `describe!` or `describe_tokio!`. An explicit `use assert2::assert;` there applies to bare `assert!` calls in nested sections.
+
+The code from the [**Quickstart**](##Quickstart) section has the test names and statement order shown below. In the actual expansion, the nested test functions call the bodies defined in the calling module:
 
 ```rust
 #[cfg(test)]
